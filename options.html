@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>X 黄推屏蔽 - 关键词设置</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 32px auto; padding: 0 16px; color: #222; }
+    h1 { font-size: 18px; }
+    p.hint { color: #666; font-size: 13px; margin: 4px 0 16px; }
+    textarea { width: 100%; min-height: 200px; font-family: ui-monospace, monospace; font-size: 13px; padding: 8px; box-sizing: border-box; }
+    .row { margin-top: 16px; display: flex; gap: 8px; align-items: center; }
+    button { padding: 8px 16px; font-size: 14px; cursor: pointer; }
+    .status { font-size: 13px; color: #080; min-height: 18px; }
+    label { font-size: 14px; }
+  </style>
+</head>
+<body>
+  <h1>关键词设置</h1>
+  <p class="hint">每行一个关键词，大小写不敏感，作为子串匹配。命中任一关键词的推文作者会被自动 block。匹配范围：推文正文 + 显示名/@用户名 + 链接卡片标题。</p>
+  <textarea id="kw" placeholder="nsfw&#10;18+&#10;onlyfans"></textarea>
+  <div class="row">
+    <label><input type="checkbox" id="enabled" /> 启用插件</label>
+  </div>
+  <div class="row">
+    <button id="save">保存</button>
+    <span class="status" id="status"></span>
+  </div>
+  <script src="options.js"></script>
+</body>
+</html>
