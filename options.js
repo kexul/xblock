@@ -1,5 +1,6 @@
 const kwEl = document.getElementById("kw");
 const enabledEl = document.getElementById("enabled");
+const emojiReplyEl = document.getElementById("emojiReply");
 const statusEl = document.getElementById("status");
 const saveBtn = document.getElementById("save");
 
@@ -12,6 +13,7 @@ async function load() {
   if (cfg) {
     kwEl.value = (cfg.keywords || []).join("\n");
     enabledEl.checked = !!cfg.enabled;
+    emojiReplyEl.checked = cfg.blockEmojiReplies !== false;
   }
 }
 
@@ -22,6 +24,7 @@ saveBtn.addEventListener("click", async () => {
     .filter(Boolean);
   await sendMsg({ type: "setKeywords", keywords });
   await sendMsg({ type: "setEnabled", enabled: enabledEl.checked });
+  await sendMsg({ type: "setBlockEmojiReplies", enabled: emojiReplyEl.checked });
   statusEl.textContent = "已保存 " + keywords.length + " 个关键词";
   setTimeout(() => (statusEl.textContent = ""), 2000);
 });

@@ -21,6 +21,7 @@ async function getState() {
   const init = {
     enabled: true,
     keywords: DEFAULT_KEYWORDS.slice(),
+    blockEmojiReplies: true,
     blocked: {}, // screen_name -> { ts, status: 'ok'|'failed', reason }
     log: [] // { ts, screenName, reason, ok, error }
   };
@@ -55,7 +56,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const state = await getState();
     switch (msg && msg.type) {
       case "getConfig": {
-        sendResponse({ enabled: state.enabled, keywords: state.keywords });
+        sendResponse({ enabled: state.enabled, keywords: state.keywords, blockEmojiReplies: state.blockEmojiReplies });
         break;
       }
       case "shouldBlock": {
@@ -123,6 +124,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           .filter(Boolean);
         await saveState(state);
         sendResponse({ keywords: state.keywords });
+        break;
+      }
+      case "setBlockEmojiReplies": {
+        state.blockEmojiReplies = !!msg.enabled;
+        await saveState(state);
+        sendResponse({ blockEmojiReplies: state.blockEmojiReplies });
         break;
       }
       default:

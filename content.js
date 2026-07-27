@@ -9,7 +9,7 @@ const RESERVED_PATHS = new Set([
   "search", "i", "hashtag", "tos", "privacy"
 ]);
 
-let config = { enabled: true, keywords: [] };
+let config = { enabled: true, keywords: [], blockEmojiReplies: true };
 let scanTimer = null;
 
 function sendMsg(msg) {
@@ -137,6 +137,22 @@ function matchKeyword(text, keywords) {
   return null;
 }
 
+// 判定该推文是否为「纯 emoji 回复」：本身是 reply 且正文去 emoji 后无可见文字
+function isPureEmojiReply(article) {
+  // reply 上下文标识：X 英文 "Replying to"，中文界面 "回复"
+  const ctx = article.textContent || "";
+  if (!/Replying\s+to|^\s*回复(给)?\s*@/m.test(ctx)) return false;
+  // 正文 (多个 [data-testid="tweetText"] 节点拼接)
+  const nodes = article.querySelectorAll('[data-testid="tweetText"]');
+  let body = "";
+  for (const n of nodes) body += n.textContent;
+  // 剥离所有 RGI emoji，再看剩有无可见文字
+  const stripped = body.replace(/\p{RGI_Emoji}/gv, "");
+  // 剥空白与零宽 / 软连字符
+  const rest = stripped.replace(/[\s\u200b-\u200f\ufeff\u00ad\u2060]/g, "");
+  return rest.length === 0 && body.trim().length > 0;
+}
+
 function hideTweet(article) {
   article.dataset.xcleanerHidden = "1";
   article.style.display = "none";
@@ -153,7 +169,11 @@ async function processTweet(article) {
     return;
   }
 
-  if (!config.enabled || config.keywords.length === 0) {
+  if (!config.enabled) {
+    article.dataset.xcleanerScanned = "1";
+    return;
+  }
+  if (config.keywords.length === 0 && !config.blockEmojiReplies) {
     article.dataset.xcleanerScanned = "1";
     return;
   }
@@ -165,7 +185,10 @@ async function processTweet(article) {
   }
 
   const text = getTweetTexts(article);
-  const reason = matchKeyword(text, config.keywords);
+  let reason = matchKeyword(text, config.keywords);
+  if (!reason && config.blockEmojiReplies && isPureEmojiReply(article)) {
+    reason = "纯emoji回复";
+  }
   if (!reason) {
     article.dataset.xcleanerScanned = "1";
     return;
@@ -231,9 +254,11 @@ async function loadConfig() {
   const cfg = await sendMsg({ type: "getConfig" });
   if (cfg) {
     const oldKw = JSON.stringify(config.keywords);
+    const oldEmoji = config.blockEmojiReplies;
     config.enabled = cfg.enabled;
     config.keywords = cfg.keywords || [];
-    if (JSON.stringify(config.keywords) !== oldKw) clearScannedMarks();
+    config.blockEmojiReplies = cfg.blockEmojiReplies !== false;
+    if (JSON.stringify(config.keywords) !== oldKw || oldEmoji !== config.blockEmojiReplies) clearScannedMarks();
   }
 }
 
@@ -243,9 +268,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const next = changes.xcleaner_state.newValue;
   if (!next) return;
   const oldKw = JSON.stringify(config.keywords);
+  const oldEmoji = config.blockEmojiReplies;
   config.enabled = next.enabled;
   config.keywords = next.keywords || [];
-  if (JSON.stringify(config.keywords) !== oldKw) clearScannedMarks();
+  config.blockEmojiReplies = next.blockEmojiReplies !== false;
+  if (JSON.stringify(config.keywords) !== oldKw || oldEmoji !== config.blockEmojiReplies) clearScannedMarks();
   scheduleScan();
 });
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "X 黄推自动屏蔽",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "基于你自定义的关键词，在 X (Twitter) timeline 上自动 block 疑似黄推账号。",
   "permissions": ["storage"],
   "host_permissions": [
