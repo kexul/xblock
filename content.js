@@ -60,7 +60,13 @@ async function blockUserViaUI(article, screenName) {
     }
     return null;
   }, 3000);
-  if (!blockItem) { pressEscape(); throw new Error("block 项未出现 (菜单结构变 / 已 block / 自己的推文)"); }
+  if (!blockItem) {
+    pressEscape();
+    // 菜单里若是 Unblock，说明该账号其实已 block（记录丢/手动 block 过）
+    const unblock = document.querySelector('[data-testid="unblock"]');
+    if (unblock) { const e = new Error("already blocked"); e.alreadyBlocked = true; throw e; }
+    throw new Error("block 项未出现 (菜单结构变 / 自己的推文)");
+  }
 
   // 点 Block 项 -> 弹出确认框
   clickEl(blockItem);
@@ -207,6 +213,12 @@ async function processTweet(article) {
 
   // 入串行队列执行 block（UI 点击式）
   enqueue(async () => {
+    // 出队执行前再查一次：等待期间可能已被另一条推文 block 掉了
+    const recheck = await sendMsg({ type: "shouldBlock", screenName });
+    if (recheck && recheck.skip) {
+      if (recheck.status === "ok") hideTweet(article);
+      return;
+    }
     try {
       await blockUserViaUI(article, screenName);
       await sendMsg({
@@ -217,6 +229,12 @@ async function processTweet(article) {
       });
       hideTweet(article);
     } catch (e) {
+      if (e && e.alreadyBlocked) {
+        // 实际已 block，视为成功
+        await sendMsg({ type: "recordBlock", screenName, reason, ok: true });
+        hideTweet(article);
+        return;
+      }
       const err = String(e && e.message ? e.message : e);
       await sendMsg({
         type: "recordBlock",
