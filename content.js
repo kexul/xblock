@@ -20,6 +20,12 @@ function sendMsg(msg) {
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
+// 屏蔽操作仍通过 X 的原生 UI 完成，但在自动操作期间将确认层设为透明。
+// opacity 不影响元素的布局、查找和 .click()，因此不会影响后续自动确认。
+function setSilentBlockUi(active) {
+  document.documentElement.toggleAttribute("data-xcleaner-blocking", active);
+}
+
 // 在 document 里等满足 test 的元素出现，最多等 timeout
 function waitFor(cond, timeout, interval) {
   return new Promise(function (resolve) {
@@ -45,53 +51,60 @@ function pressEscape() {
   try { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true })); } catch (e) {}
 }
 
-// 通过摣开推文菜单点 Block 走 X 自身流程屏蔽作者
+// 通过展开推文菜单点 Block 走 X 自身流程屏蔽作者；确认弹层不显示
 async function blockUserViaUI(article, screenName) {
-  // 1. 推文里的 “⋯” 菜单按钮
-  const caret = article.querySelector('[data-testid="caret"]');
-  if (!caret) throw new Error("no caret menu button on tweet");
-  clickEl(caret);
+  try {
+    // 1. 推文里的 “⋯” 菜单按钮
+    const caret = article.querySelector('[data-testid="caret"]');
+    if (!caret) throw new Error("no caret menu button on tweet");
+    clickEl(caret);
 
-  // 2. 等菜单出现，且里面的 Block 项可见
-  const blockItem = await waitFor(function () {
-    const items = document.querySelectorAll('[data-testid="block"]');
-    for (const it of items) {
-      if (it.offsetParent !== null) return it;
+    // 2. 等菜单出现，且里面的 Block 项可见
+    const blockItem = await waitFor(function () {
+      const items = document.querySelectorAll('[data-testid="block"]');
+      for (const it of items) {
+        if (it.offsetParent !== null) return it;
+      }
+      return null;
+    }, 3000);
+    if (!blockItem) {
+      pressEscape();
+      // 菜单里若是 Unblock，说明该账号其实已 block（记录丢/手动 block 过）
+      const unblock = document.querySelector('[data-testid="unblock"]');
+      if (unblock) { const e = new Error("already blocked"); e.alreadyBlocked = true; throw e; }
+      throw new Error("block 项未出现 (菜单结构变 / 自己的推文)");
     }
-    return null;
-  }, 3000);
-  if (!blockItem) {
-    pressEscape();
-    // 菜单里若是 Unblock，说明该账号其实已 block（记录丢/手动 block 过）
-    const unblock = document.querySelector('[data-testid="unblock"]');
-    if (unblock) { const e = new Error("already blocked"); e.alreadyBlocked = true; throw e; }
-    throw new Error("block 项未出现 (菜单结构变 / 自己的推文)");
-  }
 
-  // 点 Block 项 -> 弹出确认框
-  clickEl(blockItem);
+    // 点 Block 项后立刻隐藏确认层；同一事件循环内完成，页面不会绘制出弹层。
+    // 此时菜单项已经完成点击，避免透明样式干扰 X 对菜单操作的处理。
+    clickEl(blockItem);
+    setSilentBlockUi(true);
 
-  // 3. 等确认按钮
-  const confirmBtn = await waitFor(function () {
-    const btns = document.querySelectorAll('[data-testid="confirmationSheetConfirm"]');
-    for (const b of btns) {
-      if (b.offsetParent !== null) return b;
-    }
-    return null;
-  }, 3000);
-  if (!confirmBtn) { pressEscape(); throw new Error("确认框未出现"); }
+    // 3. 等确认按钮
+    const confirmBtn = await waitFor(function () {
+      const btns = document.querySelectorAll('[data-testid="confirmationSheetConfirm"]');
+      for (const b of btns) {
+        if (b.offsetParent !== null) return b;
+      }
+      return null;
+    }, 3000);
+    if (!confirmBtn) { pressEscape(); throw new Error("确认框未出现"); }
 
-  // 4. 点确认
-  clickEl(confirmBtn);
+    // 4. 点确认
+    clickEl(confirmBtn);
 
-  // 5. 等确认框消失 = block 完成
-  const gone = await waitFor(function () {
-    const btns = document.querySelectorAll('[data-testid="confirmationSheetConfirm"]');
-    for (const b of btns) if (b.offsetParent !== null) return false;
+    // 5. 等确认框消失 = block 完成
+    const gone = await waitFor(function () {
+      const btns = document.querySelectorAll('[data-testid="confirmationSheetConfirm"]');
+      for (const b of btns) if (b.offsetParent !== null) return false;
+      return true;
+    }, 4000);
+    if (!gone) throw new Error("确认框未关闭");
     return true;
-  }, 4000);
-  if (!gone) throw new Error("确认框未关闭");
-  return true;
+  } finally {
+    // 无论成功、超时还是出错，都立即恢复页面正常的弹层显示行为。
+    setSilentBlockUi(false);
+  }
 }
 
 // 串行队列，避免并发 block 请求触发 X 限流
