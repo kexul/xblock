@@ -103,9 +103,18 @@ function enqueue(task) {
   return run;
 }
 
-// 识别 profile username：a[href="/xxx"] 且 xxx 是合法 screen name
+// 识别推文作者：仅从当前推文顶部的 User-Name 区域取 profile 链接。
+// 不在整个 article 内搜索，避免将引用推文或卡片中的账号当成作者。
+function getOwnUserNameNode(article) {
+  return Array.from(article.querySelectorAll('[data-testid="User-Name"]')).find(
+    (node) => node.closest('article[data-testid="tweet"]') === article
+  ) || null;
+}
+
 function getScreenName(article) {
-  const links = article.querySelectorAll('a[href^="/"]');
+  const userNameNode = getOwnUserNameNode(article);
+  if (!userNameNode) return null;
+  const links = userNameNode.querySelectorAll('a[href^="/"]');
   for (const a of links) {
     const name = a.getAttribute("href").slice(1);
     if (SCREEN_NAME_RE.test(name) && !RESERVED_PATHS.has(name.toLowerCase())) {
@@ -115,30 +124,74 @@ function getScreenName(article) {
   return null;
 }
 
-// 取推文相关文本：正文 + 用户名区域(含显示名与 @screenName) + 链接卡片标题
-function getTweetTexts(article) {
-  let tweetText = "";
-  const tNodes = article.querySelectorAll('[data-testid="tweetText"]');
-  for (const n of tNodes) tweetText += " " + n.textContent;
+// 只取作者的显示名，不把 @用户名作为关键词匹配文本。
+function getDisplayName(article) {
+  const userNameNode = getOwnUserNameNode(article);
+  if (!userNameNode) return "";
+  const links = userNameNode.querySelectorAll('a[href^="/"]');
+  for (const a of links) {
+    const profile = a.getAttribute("href").slice(1);
+    const text = (a.textContent || "").replace(/\s+/g, " ").trim();
+    if (
+      SCREEN_NAME_RE.test(profile) &&
+      !RESERVED_PATHS.has(profile.toLowerCase()) &&
+      text &&
+      !text.startsWith("@")
+    ) {
+      return text;
+    }
+  }
+  return "";
+}
 
-  let userText = "";
-  const userNameNode = article.querySelector('[data-testid="User-Name"]');
-  if (userNameNode) userText = userNameNode.textContent;
+// 只取当前 article 自己的正文，排除嵌套的引用推文。
+function getOwnTweetTextNodes(article) {
+  return Array.from(article.querySelectorAll('[data-testid="tweetText"]')).filter(
+    (node) => node.closest('article[data-testid="tweet"]') === article
+  );
+}
 
-  let cardText = "";
-  const cardNode = article.querySelector('[data-testid="card.wrapper"]');
-  if (cardNode) cardText = cardNode.textContent;
-
-  return (tweetText + " " + userText + " " + cardText)
-    .toLowerCase()
+function getOwnTweetText(article) {
+  return getOwnTweetTextNodes(article)
+    .map((node) => node.textContent || "")
+    .join(" ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-function matchKeyword(text, keywords) {
+// 取当前推文本身的所有可见文字，用于识别回复上下文；同样排除引用推文。
+function getOwnArticleText(article) {
+  const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+  let text = "";
+  let node;
+  while ((node = walker.nextNode())) {
+    const parent = node.parentElement;
+    if (parent && parent.closest('article[data-testid="tweet"]') === article) {
+      text += " " + node.nodeValue;
+    }
+  }
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function getMatchContext(text, start, length) {
+  const left = Math.max(0, start - 20);
+  const right = Math.min(text.length, start + length + 20);
+  return (left > 0 ? "…" : "") + text.slice(left, right) + (right < text.length ? "…" : "");
+}
+
+// 关键词匹配只针对主推文正文或作者显示名；返回命中详情以便记录日志。
+function matchKeyword(text, keywords, source) {
+  const lowerText = text.toLowerCase();
   for (const kw of keywords) {
     const k = kw.toLowerCase();
-    if (k && text.includes(k)) return kw;
+    const index = k ? lowerText.indexOf(k) : -1;
+    if (index !== -1) {
+      return {
+        reason: kw,
+        source,
+        context: getMatchContext(text, index, kw.length)
+      };
+    }
   }
   return null;
 }
@@ -146,12 +199,9 @@ function matchKeyword(text, keywords) {
 // 判定该推文是否为「纯 emoji 回复」：本身是 reply 且正文去 emoji 后无可见文字
 function isPureEmojiReply(article) {
   // reply 上下文标识：X 英文 "Replying to"，中文界面 "回复"
-  const ctx = article.textContent || "";
+  const ctx = getOwnArticleText(article);
   if (!/Replying\s+to|^\s*回复(给)?\s*@/m.test(ctx)) return false;
-  // 正文 (多个 [data-testid="tweetText"] 节点拼接)
-  const nodes = article.querySelectorAll('[data-testid="tweetText"]');
-  let body = "";
-  for (const n of nodes) body += n.textContent;
+  const body = getOwnTweetText(article);
   // 剥离所有 RGI emoji，再看剩有无可见文字
   const stripped = body.replace(/\p{RGI_Emoji}/gv, "");
   // 剥空白与零宽 / 软连字符
@@ -190,15 +240,20 @@ async function processTweet(article) {
     return;
   }
 
-  const text = getTweetTexts(article);
-  let reason = matchKeyword(text, config.keywords);
-  if (!reason && config.blockEmojiReplies && isPureEmojiReply(article)) {
-    reason = "纯emoji回复";
+  const text = getOwnTweetText(article);
+  let match = matchKeyword(text, config.keywords, "推文正文");
+  if (!match) {
+    const displayName = getDisplayName(article);
+    match = matchKeyword(displayName, config.keywords, "显示名");
   }
-  if (!reason) {
+  if (!match && config.blockEmojiReplies && isPureEmojiReply(article)) {
+    match = { reason: "纯emoji回复", source: "回复正文", context: text || "（无文字）" };
+  }
+  if (!match) {
     article.dataset.xcleanerScanned = "1";
     return;
   }
+  const { reason, source, context } = match;
 
   // 命中关键词 -> 先问 background 是否需要跳过（已 block 或冷却中）
   const check = await sendMsg({ type: "shouldBlock", screenName });
@@ -225,13 +280,22 @@ async function processTweet(article) {
         type: "recordBlock",
         screenName,
         reason,
+        source,
+        context,
         ok: true
       });
       hideTweet(article);
     } catch (e) {
       if (e && e.alreadyBlocked) {
         // 实际已 block，视为成功
-        await sendMsg({ type: "recordBlock", screenName, reason, ok: true });
+        await sendMsg({
+          type: "recordBlock",
+          screenName,
+          reason,
+          source,
+          context,
+          ok: true
+        });
         hideTweet(article);
         return;
       }
@@ -240,6 +304,8 @@ async function processTweet(article) {
         type: "recordBlock",
         screenName,
         reason,
+        source,
+        context,
         ok: false,
         error: err
       });

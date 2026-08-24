@@ -79,16 +79,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         break;
       }
       case "recordBlock": {
-        const { screenName, reason, ok, error } = msg;
+        const { screenName, reason, source, context, ok, error } = msg;
         state.blocked[screenName] = {
           ts: Date.now(),
           status: ok ? "ok" : "failed",
-          reason
+          reason,
+          source: source || null,
+          context: context || null
         };
         state.log.push({
           ts: Date.now(),
           screenName,
           reason,
+          source: source || null,
+          context: context || null,
           ok,
           error: error || null
         });

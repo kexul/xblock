@@ -16,7 +16,7 @@
 </head>
 <body>
   <h1>关键词设置</h1>
-  <p class="hint">每行一个关键词，大小写不敏感，作为子串匹配。命中任一关键词的推文作者会被自动 block。匹配范围：推文正文 + 显示名/@用户名 + 链接卡片标题。</p>
+  <p class="hint">每行一个关键词，大小写不敏感，作为子串匹配。命中任一关键词的推文作者会被自动 block。匹配范围：推文正文 + 显示名（不含 @用户名、链接卡片和引用推文）。</p>
   <textarea id="kw" placeholder="nsfw&#10;18+&#10;onlyfans"></textarea>
   <div class="row">
     <label><input type="checkbox" id="enabled" /> 启用插件</label>

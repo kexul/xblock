@@ -13,16 +13,28 @@ async function refresh() {
   enabledEl.checked = !!s.enabled;
   okCountEl.textContent = s.okCount;
   failCountEl.textContent = s.failedCount;
-  // 倒序显示最近记录
+
+  // 倒序显示最近记录。使用 textContent，避免推文上下文或自定义关键词被当作 HTML。
   const items = (s.logTail || []).slice().reverse();
-  logEl.innerHTML = items
-    .map((it) => {
-      const t = new Date(it.ts).toLocaleTimeString();
-      const cls = it.ok ? "" : "err";
-      const tail = it.screenName + (it.ok ? " ✓" : " ✗ " + (it.error || ""));
-      return `<div class="${cls}">[${t}] ${tail}</div>`;
-    })
-    .join("");
+  const fragment = document.createDocumentFragment();
+  for (const it of items) {
+    const row = document.createElement("div");
+    row.className = it.ok ? "" : "err";
+    const t = new Date(it.ts).toLocaleTimeString();
+    let summary = `[${t}] ${it.screenName}${it.ok ? " ✓" : " ✗ " + (it.error || "")}`;
+    if (it.reason) summary += ` · 命中：${it.reason}`;
+    if (it.source) summary += `（${it.source}）`;
+    row.textContent = summary;
+    fragment.appendChild(row);
+
+    if (it.context) {
+      const context = document.createElement("div");
+      context.className = "context";
+      context.textContent = `↳ ${it.context}`;
+      fragment.appendChild(context);
+    }
+  }
+  logEl.replaceChildren(fragment);
 }
 
 enabledEl.addEventListener("change", async () => {
